@@ -10,8 +10,8 @@ import json
 from typing import TYPE_CHECKING
 
 from . import confirmation
-from .action_executors import Turn
-from .actions import ACTION_NAMES, Action, CoachTurn, Explain, Recommend, parse_decision
+from .action_executors import SELECTION_CHECK_TEXT, Turn
+from .actions import ACTION_NAMES, Action, AskUser, CoachTurn, Explain, Recommend, parse_decision
 from .dialogue import transition_question
 from .dialogue_state import CONTEXT_LIMIT, build_issue_context, normalize_dialogue
 from .slots import MAX_MINUTES
@@ -109,6 +109,22 @@ def validate(action: Action, turn: Turn) -> str | None:
     return None
 
 
+def guarded(action: Action, turn: Turn, context: dict) -> Action:
+    """코칭의 확인 질문이 대기 중이고 방금 보여 준 후보가 아니면, 후보 선택을 실행하지 않고 되묻는 행동으로 바꿉니다.
+
+    번호 답이 질문의 답인지 후보 선택인지 가를 수 없고, 선택하면 진행 중인 문제가 끊긴다.
+    바로 앞 답이 이 되묻기였으면 사용자가 다시 말한 것이므로 그대로 둔다.
+    """
+    waiting = context["dialogue"].get("pending_question") or {}
+    messages = turn.session.get("messages") or []
+    if (action.action != "select_candidate" or waiting.get("purpose") != "clarification"
+            or context["candidates_just_shown"]
+            or (messages and messages[-1].get("text") == SELECTION_CHECK_TEXT)):
+        return action
+    turn.response["diagnostics"]["agent_guard"] = "select_while_question_pending"
+    return AskUser(action="ask_user", kind="answer_or_candidate")
+
+
 def _rejected(raw: object) -> str:
     """parse_decision이 받지 않은 판단의 사유."""
     return "invalid_arguments" if isinstance(raw, dict) and raw.get("action") in ACTION_NAMES else "unknown_action"
@@ -152,4 +168,4 @@ async def decide(coach: Coach, turn: Turn) -> Action | None:
     if reason:
         _fall_back(turn, reason)
         return None
-    return _trimmed(turn, action) if action.action == "coach" else action
+    return _trimmed(turn, action) if action.action == "coach" else guarded(action, turn, context)

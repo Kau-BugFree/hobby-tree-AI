@@ -46,6 +46,11 @@ UNCLEAR_UNSELECTED = (
 )
 UNCLEAR_DEICTIC = "어느 활동을 말하는지 알 수 없어요. 추천 목록의 번호나 활동 이름으로 먼저 선택해 주세요."
 OVERLAP_TEXT = "요청이 두 가지로 읽혀요. 한 번에 한 가지씩 말씀해 주세요."
+# 코칭의 확인 질문이 대기 중일 때 방금 받지 않은 후보를 고르는 말(agent.guarded). 다음 턴의 선택은 그대로 실행한다.
+SELECTION_CHECK_TEXT = (
+    "방금 드린 질문에 대한 답인가요, 아니면 추천받았던 다른 활동으로 바꾸려는 건가요? "
+    "질문의 답이면 번호 대신 내용을 말로 적어 주시고, 활동을 바꾸려면 한 번 더 말씀해 주세요."
+)
 # 대화 처리기(dialogue.py)가 활동 없이 문제를 말할 때 묻는 문구와 같다.
 NO_ACTIVITY_COACH_TEXT = "어떤 요리 활동의 어느 부분에서 막혔나요? 활동 이름이나 번호로 먼저 선택해 주세요."
 
@@ -536,9 +541,10 @@ async def coach_turn(coach: Coach, turn: Turn, action: CoachTurn, extras: RuleEx
 async def ask_user(coach: Coach, turn: Turn, action: AskUser, extras: RuleExtras) -> None:
     """고정 문구로 되묻습니다. 모델·검색을 부르지 않고 세션도 바꾸지 않습니다."""
     diag, response = turn.response["diagnostics"], turn.response
-    if action.kind == "which_activity":
+    if action.kind in ("which_activity", "answer_or_candidate"):
         diag["intent"] = "ambiguous"
-        response.update(mode="clarify", text=UNCLEAR_DEICTIC)
+        response.update(mode="clarify",
+                        text=UNCLEAR_DEICTIC if action.kind == "which_activity" else SELECTION_CHECK_TEXT)
         return
     diag.update(intent="ambiguous", stop_reason="ambiguous_intent")
     if action.kind == "two_requests":
