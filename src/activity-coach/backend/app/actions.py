@@ -124,7 +124,8 @@ class AskUser(Contract):
     """뜻을 정할 수 없어 되물을 말. 다른 행동으로 답할 수 없을 때만 고른다. kind는 말의 뜻 자체를 모름(unclear), 어느 활동인지 모름(which_activity),
     요청이 두 가지(two_requests)다."""
     action: Literal["ask_user"]
-    kind: Literal["unclear", "which_activity", "two_requests"]
+    # answer_or_candidate는 서버만 만든다(agent.guarded). Claude에게 보내는 형식(WireDecision)과 안내에는 없다.
+    kind: Literal["unclear", "which_activity", "two_requests", "answer_or_candidate"]
 
 
 Action = (SelectCandidate | StartActivity | DeclineStart | CompleteActivity | AnswerConfirmation | ShowMaterials

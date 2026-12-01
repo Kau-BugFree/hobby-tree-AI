@@ -174,8 +174,11 @@ def label_cases(path: Path = LABELS) -> list[dict]:
             for row in rows]
 
 
-def _read_decision(entry: dict, raw: object, turn: Turn) -> None:
-    """agent.decide와 같은 순서로 형식 → 인자 검증 → 인용 걸러 내기를 적용합니다. 쓸 수 없으면 reason에 사유."""
+def _read_decision(entry: dict, raw: object, turn: Turn, context: dict) -> None:
+    """agent.decide와 같은 순서로 형식 → 인자 검증 → 인용 걸러 내기·서버 보호 규칙을 적용합니다. 쓸 수 없으면 reason에 사유.
+
+    서버가 행동을 바꾼 경우(agent.guarded) action은 실제로 실행될 행동이고, Claude가 고른 것은 decision에 남습니다.
+    """
     if not isinstance(raw, dict):
         entry["reason"] = agent._rejected(raw)
         return
@@ -188,6 +191,9 @@ def _read_decision(entry: dict, raw: object, turn: Turn) -> None:
     entry["reason"] = agent.validate(action, turn)
     if action.action == "coach":
         action = agent._trimmed(turn, action)
+    elif entry["reason"] is None:
+        action = agent.guarded(action, turn, context)
+        entry["action"] = action.action
     entry["arguments"] = compared_arguments(action)
 
 
@@ -211,7 +217,7 @@ async def judge(coach: Coach, sessions: dict[str, dict], case: dict, gate: async
             if raw is None:
                 entry["reason"] = entry["status"] or "invalid_decision"
             else:
-                _read_decision(entry, raw, turn)
+                _read_decision(entry, raw, turn, context)
         except Exception as error:  # noqa: BLE001  사례 하나의 실패는 그 사례의 결과로만 남긴다
             entry.update(status=f"exception:{type(error).__name__}", reason=None)
     return entry
