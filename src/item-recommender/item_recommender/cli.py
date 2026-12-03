@@ -64,7 +64,11 @@ async def _worker(settings: Settings, store, once: bool) -> None:
                 return
             # Throttling never becomes an immediate retry loop. Outside-window
             # waits are bounded so shutdown and clock changes remain responsive.
-            delay = max(settings.worker_poll_seconds, summary.get("retryAfterSeconds", 0))
+            retry = summary.get("retryAfterSeconds", 0)
+            if summary.get("providerStatus") == "PROVIDER_TIMEOUT":
+                # next_attempt_at already delays this job. Other queries can proceed.
+                retry = 0
+            delay = max(settings.worker_poll_seconds, retry)
             await asyncio.sleep(min(delay, 60))
     finally:
         await provider.aclose()

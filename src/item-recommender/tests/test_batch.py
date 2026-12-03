@@ -294,6 +294,72 @@ def test_excessive_retry_after_does_not_break_database_update(settings):
     assert result["retryAfterSeconds"] == 604800
 
 
+def test_timeout_defaults_and_explicit_override(monkeypatch):
+    monkeypatch.delenv("ADPICK_TIMEOUT_SECONDS", raising=False)
+    assert Settings().timeout_seconds == Settings.from_env().timeout_seconds == 10
+    monkeypatch.setenv("ADPICK_TIMEOUT_SECONDS", "5")
+    assert Settings.from_env().timeout_seconds == 5
+
+
+def test_timeout_is_recorded_by_provider_circuit(settings):
+    import httpx
+
+    from item_recommender.provider import AdpickClient
+
+    async def collect():
+        calls = 0
+
+        async def handler(request):
+            nonlocal calls
+            calls += 1
+            await asyncio.sleep(5)
+            pytest.fail("the client deadline should cancel this request")
+
+        config = replace(settings, timeout_seconds=0.02, circuit_failure_threshold=1)
+        client = AdpickClient(config, httpx.MockTransport(handler))
+        try:
+            worker = BatchWorker(Store(), client, config, Clock())
+            assert (await worker.run_once())["providerStatus"] == "PROVIDER_TIMEOUT"
+            with pytest.raises(ProviderError, match="PROVIDER_CIRCUIT_OPEN"):
+                await client.search("계량스푼")
+            assert calls == 1
+        finally:
+            await client.aclose()
+
+    asyncio.run(collect())
+
+
+def test_timeout_backoff_is_per_query_and_stops_after_three_attempts(settings):
+    from item_recommender.catalog_store import SQLiteCatalogStore
+
+    store = SQLiteCatalogStore(settings.catalog_db_path)
+    clock = Clock()
+    timeout = ProviderError("PROVIDER_TIMEOUT")
+    provider = Provider(timeout, SearchResult(), timeout, timeout)
+    try:
+        store.initialize()
+        store.register_queries(["계량스푼", "프라이팬"], clock())
+        store.enqueue_due(clock())
+        assert run(store, provider, settings, clock)["retryAfterSeconds"] == 60
+        clock.now += timedelta(seconds=10)
+        assert run(store, provider, settings, clock)["status"] == "COMPLETED"
+        assert provider.calls[0][0] != provider.calls[1][0]
+        clock.now += timedelta(seconds=49)
+        assert run(store, provider, settings, clock)["status"] == "IDLE"
+        clock.now += timedelta(seconds=1)
+        assert run(store, provider, settings, clock)["retryAfterSeconds"] == 120
+        clock.now += timedelta(seconds=119)
+        assert run(store, provider, settings, clock)["status"] == "IDLE"
+        clock.now += timedelta(seconds=1)
+        assert run(store, provider, settings, clock)["providerStatus"] == "PROVIDER_TIMEOUT"
+        assert store.job_counts() == {"DONE": 1, "FAILED": 1}
+        clock.now += timedelta(minutes=5)
+        assert run(store, provider, settings, clock)["status"] == "IDLE"
+        assert provider.calls[0] == provider.calls[2] == provider.calls[3]
+    finally:
+        store.close()
+
+
 def test_inflight_request_is_cancelled_at_window_deadline(settings):
     class SlowProvider:
         async def search(self, query, limit=20):
@@ -547,7 +613,31 @@ def test_cli_has_no_force_time_or_clock_override(cli_setup):
     assert not store.claims
 
 
-def test_worker_loop_honors_backoff_and_closes_provider(cli_setup, monkeypatch, settings):
+@pytest.mark.parametrize(
+    "summary,expected",
+    [
+        (
+            {
+                "status": "DEFERRED",
+                "providerStatus": "PROVIDER_RATE_LIMITED",
+                "retryAfterSeconds": 47,
+            },
+            47,
+        ),
+        (
+            {
+                "status": "DEFERRED",
+                "providerStatus": "PROVIDER_CIRCUIT_OPEN",
+                "retryAfterSeconds": 30,
+            },
+            30,
+        ),
+        ({"status": "FAILED", "providerStatus": "PROVIDER_TIMEOUT", "retryAfterSeconds": 120}, 10),
+    ],
+)
+def test_worker_loop_honors_backoff_and_closes_provider(
+    cli_setup, monkeypatch, settings, summary, expected
+):
     cli, store = cli_setup
     provider = Provider()
     delays = []
@@ -557,7 +647,7 @@ def test_worker_loop_honors_backoff_and_closes_provider(cli_setup, monkeypatch, 
             pass
 
         async def run_once(self):
-            return {"status": "DEFERRED", "retryAfterSeconds": 47}
+            return summary
 
     async def sleep(delay):
         delays.append(delay)
@@ -568,7 +658,7 @@ def test_worker_loop_honors_backoff_and_closes_provider(cli_setup, monkeypatch, 
     monkeypatch.setattr(cli.asyncio, "sleep", sleep)
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(cli._worker(settings, store, False))
-    assert delays == [47]
+    assert delays == [expected]
     assert provider.closed
 
 

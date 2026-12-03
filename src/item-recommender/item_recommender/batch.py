@@ -156,13 +156,18 @@ class BatchWorker:
                     job, "BATCH_WINDOW_CLOSED", _until_next_window(now), deferred=True
                 )
             try:
+                # Let the client record its HTTP timeout before the worker guard fires.
+                # The lease reserves this margin. The 05:00 cutoff always takes precedence.
                 async with asyncio.timeout(
-                    min(self.settings.timeout_seconds, _window_remaining(now))
+                    min(self.settings.timeout_seconds + 2, _window_remaining(now))
                 ):
                     result = await self.provider.search(job.query, limit=self.settings.search_limit)
             except (TimeoutError, ProviderError) as exc:
                 code = "PROVIDER_TIMEOUT" if isinstance(exc, TimeoutError) else _safe_code(exc.code)
                 retry = getattr(exc, "retry_after_seconds", None) or 60
+                if code == "PROVIDER_TIMEOUT":
+                    # attempts includes the current claim. Delay only this job.
+                    retry = max(retry, min(60 * 2 ** (job.attempts - 1), 300))
                 return await self._failed(
                     job,
                     code,
