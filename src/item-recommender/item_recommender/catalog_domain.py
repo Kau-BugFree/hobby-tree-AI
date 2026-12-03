@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Literal, Protocol, Sequence
 from zoneinfo import ZoneInfo
 
+from .config import MAX_ADPICK_CALLS_PER_MINUTE
 from .domain import Offer
 
 SEOUL = ZoneInfo("Asia/Seoul")
@@ -91,6 +92,6 @@ class CatalogStore(Protocol):
     def purge_expired(self, now: datetime) -> int: ...
     def job_counts(self) -> dict[str, int]: ...
     def reserve_provider_slot(
-        self, namespace: str, now: datetime, limit: int = 6
+        self, namespace: str, now: datetime, limit: int = MAX_ADPICK_CALLS_PER_MINUTE
     ) -> int | None: ...
     def close(self) -> None: ...

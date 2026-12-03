@@ -32,7 +32,9 @@ def settings(tmp_path):
     )
 
 
-def test_shared_rolling_quota_across_clients(settings):
+@pytest.mark.parametrize("limit", [6, 10])
+def test_shared_rolling_quota_across_clients(settings, limit):
+    settings = replace(settings, rate_limit_per_minute=limit)
     now = [1000.0]
     calls = []
 
@@ -46,19 +48,19 @@ def test_shared_rolling_quota_across_clients(settings):
             for _ in range(2)
         ]
         try:
-            for i in range(6):
+            for i in range(limit):
                 await clients[i % 2].search("spoon")
             for client in clients:
                 with pytest.raises(ProviderError, match="PROVIDER_RATE_LIMITED") as error:
                     await client.search("spoon")
                 assert error.value.retry_after_seconds == 60
-            assert len(calls) == 6
+            assert len(calls) == limit
             now[0] += 59.99
             with pytest.raises(ProviderError, match="PROVIDER_RATE_LIMITED"):
                 await clients[0].search("spoon")
             now[0] = 1060.0
             await clients[1].search("spoon")
-            assert len(calls) == 7
+            assert len(calls) == limit + 1
         finally:
             for client in clients:
                 await client.aclose()
@@ -82,8 +84,8 @@ def test_atomic_parallel_quota(settings):
             results = await asyncio.gather(
                 *[clients[i % 4].search("spoon") for i in range(16)], return_exceptions=True
             )
-            assert len(calls) == 6
-            assert sum(not isinstance(result, Exception) for result in results) == 6
+            assert len(calls) == 10
+            assert sum(not isinstance(result, Exception) for result in results) == 10
             assert all(
                 not isinstance(result, Exception) or result.code == "PROVIDER_RATE_LIMITED"
                 for result in results
