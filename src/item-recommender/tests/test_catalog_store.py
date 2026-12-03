@@ -246,14 +246,15 @@ def test_shared_rate_limit_across_connections_and_window(tmp_path):
                     lambda index: stores[index % 4].reserve_provider_slot(NAMESPACE, NOW), range(12)
                 )
             )
-        assert results.count(None) == 6
-        assert results.count(60) == 6
+        assert results.count(None) == 10
+        assert results.count(60) == 2
         assert stores[0].reserve_provider_slot(NAMESPACE, NOW + timedelta(seconds=59)) == 1
         assert stores[1].reserve_provider_slot(NAMESPACE, NOW + timedelta(seconds=60)) is None
         with pytest.raises(ValueError, match="SHA-256"):
             stores[0].reserve_provider_slot("raw-api-key", NOW)
-        with pytest.raises(ValueError, match="between 1 and 6"):
-            stores[0].reserve_provider_slot(NAMESPACE, NOW, limit=7)
+        for invalid in (0, 11):
+            with pytest.raises(ValueError, match="between 1 and 10"):
+                stores[0].reserve_provider_slot(NAMESPACE, NOW, limit=invalid)
     finally:
         for store in stores:
             store.close()

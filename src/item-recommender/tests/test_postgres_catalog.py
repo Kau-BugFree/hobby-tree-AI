@@ -157,11 +157,11 @@ def test_postgres_quota_is_atomic_between_connections(pg_store):
         results = list(
             workers.map(lambda _: store.reserve_provider_slot(namespace, NOW), range(12))
         )
-    assert results.count(None) == 6
+    assert results.count(None) == 10
     blocked = [result for result in results if result is not None]
-    assert len(blocked) == 6
+    assert len(blocked) == 2
     assert all(1 <= result <= 60 for result in blocked)
-    # A fast caller must not prune the six slots reserved by another host.
+    # A fast caller must not prune the ten slots reserved by another host.
     assert store.reserve_provider_slot(namespace, NOW + timedelta(seconds=61)) is not None
     assert store.reserve_provider_slot(namespace, server_now + timedelta(seconds=61)) is not None
     # Advance only this fixture's persisted slots, using the database clock, without sleeping.

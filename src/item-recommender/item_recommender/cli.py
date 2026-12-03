@@ -5,6 +5,7 @@ import asyncio
 import json
 from pathlib import Path
 import sys
+from time import monotonic
 
 from .batch import BatchWorker, utcnow
 from .catalog_domain import in_batch_window
@@ -56,6 +57,7 @@ async def _worker(settings: Settings, store, once: bool) -> None:
         worker = BatchWorker(store, provider, settings)
         last_summary = None
         while True:
+            started = monotonic()
             summary = await worker.run_once()
             if summary != last_summary or once:
                 _emit(summary)
@@ -68,8 +70,13 @@ async def _worker(settings: Settings, store, once: bool) -> None:
             if summary.get("providerStatus") == "PROVIDER_TIMEOUT":
                 # next_attempt_at already delays this job. Other queries can proceed.
                 retry = 0
-            delay = max(settings.worker_poll_seconds, retry)
-            await asyncio.sleep(min(delay, 60))
+            delay = settings.poll_interval
+            if summary["status"] == "COMPLETED" and settings.worker_poll_seconds is None:
+                # Pace busy workers start-to-start when the quota permits faster polling.
+                spacing = 60 / settings.rate_limit_per_minute
+                if spacing < delay:
+                    delay = max(0.0, spacing - (monotonic() - started))
+            await asyncio.sleep(min(max(delay, retry), 60))
     finally:
         await provider.aclose()
 

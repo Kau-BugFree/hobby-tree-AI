@@ -49,7 +49,7 @@ class Store:
         job, self.job = self.job, None
         return job
 
-    def reserve_provider_slot(self, namespace, now, limit=6):
+    def reserve_provider_slot(self, namespace, now, limit=10):
         self.reservations.append((namespace, now, limit))
         if self.reserve_hook:
             self.reserve_hook()
@@ -142,7 +142,7 @@ def test_outside_window_neither_claims_nor_calls(now, settings):
 
 
 @pytest.mark.parametrize("now", [seoul(3), seoul(4, 59), seoul(3).astimezone(timezone.utc)])
-def test_active_window_uses_existing_job_and_global_six_per_minute_slot(now, settings):
+def test_active_window_uses_existing_job_and_default_global_slot(now, settings):
     store, provider = Store(), Provider()
     result = run(store, provider, settings, Clock(now))
     assert result["status"] == "COMPLETED"
@@ -150,7 +150,7 @@ def test_active_window_uses_existing_job_and_global_six_per_minute_slot(now, set
     assert store.scheduled == 0
     assert len(store.reservations[0][0]) == 64
     assert settings.adpick_api_key not in store.reservations[0][0]
-    assert store.reservations[0][2] == 6
+    assert store.reservations[0][2] == 10
     assert store.completions[0][2] == now + timedelta(seconds=86400)
 
 
@@ -487,28 +487,40 @@ def test_sqlite_worker_preserves_live_snapshot_on_failure_then_replaces_empty(se
         store.close()
 
 
-def test_workers_share_six_per_minute_quota_and_defer_seventh_job(settings):
+@pytest.mark.parametrize("limit", [6, 10])
+def test_workers_share_quota_and_defer_without_spending_attempt(settings, limit):
     from item_recommender.catalog_store import SQLiteCatalogStore
 
     first = SQLiteCatalogStore(settings.catalog_db_path)
     first.initialize()
     second = SQLiteCatalogStore(settings.catalog_db_path)
-    provider = Provider(*(SearchResult() for _ in range(7)))
+    settings = replace(settings, rate_limit_per_minute=limit)
+    provider = Provider(*(SearchResult() for _ in range(limit + 1)))
     clock = Clock()
     try:
-        first.register_queries([f"준비물 {i}" for i in range(7)], clock())
+        first.register_queries([f"준비물 {i}" for i in range(limit + 1)], clock())
         first.enqueue_due(clock())
-        for i in range(6):
+        for i in range(limit):
             assert (
                 run(first if i % 2 else second, provider, settings, clock)["status"] == "COMPLETED"
             )
         deferred = run(second, provider, settings, clock)
         assert deferred["status"] == "DEFERRED"
         assert deferred["providerStatus"] == "PROVIDER_RATE_LIMITED"
-        assert len(provider.calls) == 6
-        clock.now += timedelta(seconds=61)
+        assert len(provider.calls) == limit
+        assert deferred["retryAfterSeconds"] == 60
+        with first._transaction() as conn:
+            row = conn.execute(
+                "SELECT status, attempts FROM refresh_jobs WHERE job_id = ?", (deferred["jobId"],)
+            ).fetchone()
+            assert (row["status"], row["attempts"]) == ("QUEUED", 0)
+        clock.now += timedelta(seconds=59)
+        assert run(first, provider, settings, clock)["status"] == "IDLE"
+        assert len(provider.calls) == limit
+        clock.now += timedelta(seconds=1)
         assert run(first, provider, settings, clock)["status"] == "COMPLETED"
-        assert first.job_counts().get("DONE") == 7
+        assert len(provider.calls) == limit + 1
+        assert first.job_counts().get("DONE") == limit + 1
     finally:
         first.close()
         second.close()
@@ -633,6 +645,7 @@ def test_cli_has_no_force_time_or_clock_override(cli_setup):
             30,
         ),
         ({"status": "FAILED", "providerStatus": "PROVIDER_TIMEOUT", "retryAfterSeconds": 120}, 10),
+        ({"status": "IDLE"}, 10),
     ],
 )
 def test_worker_loop_honors_backoff_and_closes_provider(
@@ -659,6 +672,42 @@ def test_worker_loop_honors_backoff_and_closes_provider(
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(cli._worker(settings, store, False))
     assert delays == [expected]
+    assert provider.closed
+
+
+@pytest.mark.parametrize(
+    "rate,poll,elapsed,expected_delay",
+    [(10, None, 2, 4), (10, None, 7, 0), (6, None, 2, 10), (10, 8, 2, 8)],
+)
+def test_worker_paces_completed_jobs(
+    cli_setup, monkeypatch, settings, rate, poll, elapsed, expected_delay
+):
+    cli, store = cli_setup
+    settings = replace(settings, rate_limit_per_minute=rate, worker_poll_seconds=poll)
+    provider = Provider()
+    started = 100.0
+    ticks = iter((started, started + elapsed))
+    monkeypatch.setattr(cli, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(cli, "AdpickClient", lambda settings: provider)
+
+    class CompletedWorker:
+        def __init__(self, *args):
+            pass
+
+        async def run_once(self):
+            return {"status": "COMPLETED"}
+
+    monkeypatch.setattr(cli, "BatchWorker", CompletedWorker)
+    delays = []
+
+    async def capture_sleep(delay):
+        delays.append(delay)
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(cli.asyncio, "sleep", capture_sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(cli._worker(settings, store, False))
+    assert delays == [expected_delay]
     assert provider.closed
 
 

@@ -321,8 +321,18 @@ def test_production_requires_internal_token_and_postgres():
         Settings(app_env="production")
     with pytest.raises(ValueError, match="CATALOG_DATABASE_URL"):
         Settings(app_env="production", service_token="x" * 32)
-    with pytest.raises(ValueError, match="between 1 and 6"):
-        Settings(rate_limit_per_minute=7)
+
+
+def test_rate_defaults_and_override(monkeypatch):
+    monkeypatch.delenv("ADPICK_RATE_LIMIT_PER_MINUTE", raising=False)
+    assert Settings().rate_limit_per_minute == Settings.from_env().rate_limit_per_minute == 10
+    for limit in (1, 6, 10):
+        monkeypatch.setenv("ADPICK_RATE_LIMIT_PER_MINUTE", str(limit))
+        assert Settings.from_env().rate_limit_per_minute == limit
+    for limit in ("0", "11"):
+        monkeypatch.setenv("ADPICK_RATE_LIMIT_PER_MINUTE", limit)
+        with pytest.raises(ValueError, match="between 1 and 10"):
+            Settings.from_env()
 
 
 def test_accessory_relevance():
