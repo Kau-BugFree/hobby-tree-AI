@@ -6,6 +6,7 @@ from pathlib import Path
 
 
 DEFAULT_PURCHASE_HOSTS = ("link.adpick.co.kr", "deg.kr", "adpick.co.kr", "biz.adpick.co.kr")
+DEFAULT_ADPICK_TIMEOUT_SECONDS = 10
 
 
 def _boolean(name: str, default: bool = False) -> bool:
@@ -30,7 +31,7 @@ class Settings:
     worker_poll_seconds: float = 10
     lease_seconds: int = 30
     state_db_path: Path = Path(".runtime/provider-state.sqlite3")
-    timeout_seconds: float = 5
+    timeout_seconds: float = DEFAULT_ADPICK_TIMEOUT_SECONDS
     rate_limit_per_minute: int = 6
     circuit_failure_threshold: int = 3
     circuit_reset_seconds: int = 30
@@ -94,7 +95,9 @@ class Settings:
             worker_poll_seconds=float(os.getenv("WORKER_POLL_SECONDS", "10")),
             lease_seconds=int(os.getenv("WORKER_LEASE_SECONDS", "30")),
             state_db_path=Path(os.getenv("STATE_DB_PATH", ".runtime/provider-state.sqlite3")),
-            timeout_seconds=float(os.getenv("ADPICK_TIMEOUT_SECONDS", "5")),
+            timeout_seconds=float(
+                os.getenv("ADPICK_TIMEOUT_SECONDS", str(DEFAULT_ADPICK_TIMEOUT_SECONDS))
+            ),
             rate_limit_per_minute=int(os.getenv("ADPICK_RATE_LIMIT_PER_MINUTE", "6")),
             circuit_failure_threshold=int(os.getenv("ADPICK_CIRCUIT_FAILURE_THRESHOLD", "3")),
             circuit_reset_seconds=int(os.getenv("ADPICK_CIRCUIT_RESET_SECONDS", "30")),
