@@ -7,6 +7,7 @@ from pathlib import Path
 
 DEFAULT_PURCHASE_HOSTS = ("link.adpick.co.kr", "deg.kr", "adpick.co.kr", "biz.adpick.co.kr")
 DEFAULT_ADPICK_TIMEOUT_SECONDS = 10
+MAX_ADPICK_CALLS_PER_MINUTE = 10
 
 
 def _boolean(name: str, default: bool = False) -> bool:
@@ -28,11 +29,11 @@ class Settings:
     catalog_database_url: str | None = field(default=None, repr=False)
     catalog_db_path: Path = Path(".runtime/catalog.sqlite3")
     retention_seconds: int = 86400
-    worker_poll_seconds: float = 10
+    worker_poll_seconds: float | None = None
     lease_seconds: int = 30
     state_db_path: Path = Path(".runtime/provider-state.sqlite3")
     timeout_seconds: float = DEFAULT_ADPICK_TIMEOUT_SECONDS
-    rate_limit_per_minute: int = 6
+    rate_limit_per_minute: int = MAX_ADPICK_CALLS_PER_MINUTE
     circuit_failure_threshold: int = 3
     circuit_reset_seconds: int = 30
     allowed_purchase_hosts: tuple[str, ...] = DEFAULT_PURCHASE_HOSTS
@@ -55,7 +56,7 @@ class Settings:
             raise ValueError("production requires CATALOG_DATABASE_URL for the DB scheduler")
         if not 60 <= self.retention_seconds <= 604800:
             raise ValueError("CATALOG_RETENTION_SECONDS must be between 60 and 604800")
-        if not 1 <= self.worker_poll_seconds <= 60:
+        if self.worker_poll_seconds is not None and not 1 <= self.worker_poll_seconds <= 60:
             raise ValueError("WORKER_POLL_SECONDS must be between 1 and 60")
         if not 15 <= self.lease_seconds <= 300 or self.lease_seconds <= self.timeout_seconds + 2:
             raise ValueError("WORKER_LEASE_SECONDS must cover the provider timeout (15..300)")
@@ -67,8 +68,13 @@ class Settings:
             raise ValueError("ADPICK_API_KEY has an invalid format")
         if not 0 < self.timeout_seconds <= 10:
             raise ValueError("ADPICK_TIMEOUT_SECONDS must be in (0, 10]")
-        if not 1 <= self.rate_limit_per_minute <= 6:
-            raise ValueError("ADPICK_RATE_LIMIT_PER_MINUTE must be between 1 and 6")
+        if (
+            type(self.rate_limit_per_minute) is not int
+            or not 1 <= self.rate_limit_per_minute <= MAX_ADPICK_CALLS_PER_MINUTE
+        ):
+            raise ValueError(
+                f"ADPICK_RATE_LIMIT_PER_MINUTE must be between 1 and {MAX_ADPICK_CALLS_PER_MINUTE}"
+            )
         if not 1 <= self.circuit_failure_threshold <= 10:
             raise ValueError("ADPICK_CIRCUIT_FAILURE_THRESHOLD must be between 1 and 10")
         if not 1 <= self.circuit_reset_seconds <= 600:
@@ -80,8 +86,13 @@ class Settings:
         ):
             raise ValueError("purchase hosts must be exact hostnames")
 
+    @property
+    def poll_interval(self) -> float:
+        return 10.0 if self.worker_poll_seconds is None else self.worker_poll_seconds
+
     @classmethod
     def from_env(cls):
+        poll = os.getenv("WORKER_POLL_SECONDS")
         hosts = os.getenv("ADPICK_ALLOWED_PURCHASE_HOSTS", ",".join(DEFAULT_PURCHASE_HOSTS))
         return cls(
             app_env=os.getenv("APP_ENV", "local"),
@@ -92,13 +103,15 @@ class Settings:
             catalog_database_url=os.getenv("CATALOG_DATABASE_URL") or None,
             catalog_db_path=Path(os.getenv("CATALOG_DB_PATH", ".runtime/catalog.sqlite3")),
             retention_seconds=int(os.getenv("CATALOG_RETENTION_SECONDS", "86400")),
-            worker_poll_seconds=float(os.getenv("WORKER_POLL_SECONDS", "10")),
+            worker_poll_seconds=float(poll) if poll is not None else None,
             lease_seconds=int(os.getenv("WORKER_LEASE_SECONDS", "30")),
             state_db_path=Path(os.getenv("STATE_DB_PATH", ".runtime/provider-state.sqlite3")),
             timeout_seconds=float(
                 os.getenv("ADPICK_TIMEOUT_SECONDS", str(DEFAULT_ADPICK_TIMEOUT_SECONDS))
             ),
-            rate_limit_per_minute=int(os.getenv("ADPICK_RATE_LIMIT_PER_MINUTE", "6")),
+            rate_limit_per_minute=int(
+                os.getenv("ADPICK_RATE_LIMIT_PER_MINUTE", str(MAX_ADPICK_CALLS_PER_MINUTE))
+            ),
             circuit_failure_threshold=int(os.getenv("ADPICK_CIRCUIT_FAILURE_THRESHOLD", "3")),
             circuit_reset_seconds=int(os.getenv("ADPICK_CIRCUIT_RESET_SECONDS", "30")),
             allowed_purchase_hosts=tuple(h.strip().lower() for h in hosts.split(",")),

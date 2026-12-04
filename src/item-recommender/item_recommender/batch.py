@@ -209,5 +209,5 @@ class BatchWorker:
             # Do not print the driver exception: it may contain a DSN or data.
             return {
                 "status": "CATALOG_UNAVAILABLE",
-                "retryAfterSeconds": self.settings.worker_poll_seconds,
+                "retryAfterSeconds": self.settings.poll_interval,
             }

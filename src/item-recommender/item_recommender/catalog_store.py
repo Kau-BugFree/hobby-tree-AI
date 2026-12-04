@@ -21,6 +21,7 @@ from .catalog_domain import (
     in_batch_window,
     validated_query_key as _key,
 )
+from .config import MAX_ADPICK_CALLS_PER_MINUTE
 from .domain import Offer
 from .material_export import MaterialReferenceSnapshot
 
@@ -752,11 +753,13 @@ class _CatalogStore:
             ).fetchall()
         return {row["status"]: row["total"] for row in rows}
 
-    def reserve_provider_slot(self, namespace: str, now: datetime, limit: int = 6) -> int | None:
+    def reserve_provider_slot(
+        self, namespace: str, now: datetime, limit: int = MAX_ADPICK_CALLS_PER_MINUTE
+    ) -> int | None:
         if not isinstance(namespace, str) or not re.fullmatch(r"[0-9a-f]{64}", namespace):
             raise ValueError("provider namespace must be a SHA-256 hex digest")
-        if type(limit) is not int or not 1 <= limit <= 6:
-            raise ValueError("provider rate must be between 1 and 6")
+        if type(limit) is not int or not 1 <= limit <= MAX_ADPICK_CALLS_PER_MINUTE:
+            raise ValueError(f"provider rate must be between 1 and {MAX_ADPICK_CALLS_PER_MINUTE}")
         timestamp = _timestamp(now)
         with self._transaction() as connection:
             self._execute(
