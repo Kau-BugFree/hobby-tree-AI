@@ -341,6 +341,88 @@ def test_accessory_relevance():
     assert material_matches("기타 피크", "초보자 기타 피크")
 
 
+@pytest.mark.parametrize(
+    "material,title",
+    [
+        ("도마", "도마뱀 사육장"),
+        ("도마·칼", "도마뱀 사육장 청소용 칼"),
+        ("도마", "도마 전용 오일"),
+        ("도마", "원목 도마 정리대"),
+        ("프라이팬", "후라이팬 뚜껑 28cm"),
+        ("책", "책상용 미니 선풍기"),
+        ("칼", "칼슘 보충제"),
+        ("물", "동물 인형"),
+        ("볼", "스포츠 골프볼"),
+        ("계량스푼", "계량스푼 증정 단백질 파우더 1kg"),
+        ("계량 스푼", "단백질 파우더 (계량스푼 1개 무료증정)"),
+        ("계량스푼", "프로틴 1kg + 사은품: 계량 스푼"),
+        ("계량스푼", "계량스푼 세트 증정 프로틴"),
+        ("계량스푼", "계량스푼 5종 세트 증정 프로틴"),
+        ("계량스푼", "단백질 1kg + 계량스푼 무료 제공"),
+        ("계량스푼", "계량컵과 디저트 스푼"),
+        ("프라이팬", "후라이팬 교체용 손잡이"),
+    ],
+)
+def test_rejects_unrelated_titles_and_promotional_mentions(material, title):
+    assert not material_matches(material, title)
+
+
+@pytest.mark.parametrize(
+    "material,title",
+    [
+        ("도마", "엔드그레인 원목도마 세트"),
+        ("도마·칼", "주방용 식칼 + 나무 도마"),
+        ("도마뱀 사육장", "투명 도마뱀 사육장"),
+        ("도마 정리대", "원목 도마정리대"),
+        ("도마 오일", "도마오일 100ml"),
+        ("책상", "원목 책상"),
+        ("책", "어린이 그림책"),
+        ("칼", "주방용 과도 칼 세트"),
+        ("물", "마시는 물 500ml"),
+        ("볼", "스테인리스 믹싱볼 3종"),
+        ("계량 스푼", "스테인리스 계량　스푼 5종 세트"),
+        ("계량스푼", "계량스푼 5종 + 보관링 증정"),
+        ("도마", "프리미엄 도마 (사은품 증정)"),
+        ("프라이팬", "인덕션 후라이팬 28cm"),
+        ("프라이팬 뚜껑", "유리 후라이팬 뚜껑 28cm"),
+        ("후라이팬", "코팅 프라이 팬 24cm"),
+        ("요가 매트", "두꺼운 요가매트"),
+    ],
+)
+def test_accepts_main_products_and_spelling_variants(material, title):
+    assert material_matches(material, title)
+
+
+@pytest.mark.parametrize("include_board", [True, False])
+def test_existing_snapshot_rechecks_relevance_before_price_and_paging(
+    tmp_path, store, include_board
+):
+    products = [offer(3900, "tank", "도마뱀 사육장")]
+    if include_board:
+        products.extend(
+            [offer(19000, "large", "원목 도마 대형"), offer(15000, "wood", "주방용 나무 도마")]
+        )
+    seed(store, products, query="도마")
+    request = {
+        **BODY,
+        "materials": [{**BODY["materials"][0], "name": "도마"}],
+        "materialSelections": [{"materialId": 201, "budgetKrw": 5000}],
+        "maxProductsPerMaterial": 1,
+    }
+    with TestClient(create_app(settings(tmp_path), store, clock=lambda: NOW)) as client:
+        response = client.post(PATH, json=request)
+        assert response.status_code == 200
+        item = response.json()["result"]["materialResults"][0]
+        if include_board:
+            assert item["selectionSource"] == "PRIMARY"
+            assert item["totalCandidates"] == 2 and item["nextOffset"] == 1
+            assert [p["title"] for p in item["products"]] == ["주방용 나무 도마"]
+            assert item["products"][0]["budgetComparison"]["status"] == "OVER_BUDGET"
+        else:
+            assert item["products"] == []
+            assert item["fallbackAction"] == "SHOW_MATERIAL_GUIDE"
+
+
 def test_catalog_clock_controls_serving_expiry(tmp_path, store, monkeypatch):
     seed(store, [offer()], expires=NOW + timedelta(seconds=1))
     current = [NOW]
