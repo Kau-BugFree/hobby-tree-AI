@@ -410,6 +410,16 @@ def test_only_irrelevant_results_replace_old_snapshot_with_empty(settings):
     assert store.offers == ()
 
 
+def test_worker_stores_only_the_product_and_counts_gift_mentions(settings):
+    store = Store()
+    product = replace(sample_offer(), title="계량스푼 5종 세트")
+    giveaway = replace(sample_offer(), title="계량스푼 증정 단백질 파우더")
+    result = run(store, Provider(SearchResult((giveaway, product))), settings)
+    assert result["status"] == "COMPLETED"
+    assert result["irrelevantCount"] == 1 and result["offerCount"] == 1
+    assert [offer.title for offer in store.offers] == [product.title]
+
+
 def test_only_irrelevant_plus_malformed_results_do_not_erase_previous_snapshot(settings):
     store = Store()
     old = store.offers
